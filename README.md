@@ -92,55 +92,48 @@ Entry-level **Python Developer / Backend Developer** roles where I can build rel
 <!-- ═══════════════ CLOUDHEAL SPOTLIGHT ═══════════════ -->
 ## ☁️ Spotlight: CloudHeal
 
-> **A policy-based, self-healing mini cloud built on real laptops.**
-> Final-year major project (team of 4). CloudHeal runs workloads in Docker across multiple machines, watches them, and recovers them when things break. The goal is *measurable* self-healing, not just a dashboard.
+> **A Kubernetes-native self-healing private cloud built on real laptops.**
+> Final-year major project (team of 4). K3s runs and reschedules the workloads; CloudHeal adds host monitoring, incident detection, safety-gated recovery and independent verification across machines connected over Tailscale.
 
 ### Architecture
 
 ```mermaid
 flowchart TB
+    subgraph NODES["Laptops on a Tailscale private network"]
+        AG[CloudHeal Node Agents<br/>host telemetry + heartbeats]
+        K3S[K3s cluster<br/>Mac server + WSL2 workers]
+    end
+
     subgraph CP["Control Plane · FastAPI"]
-        API[REST API] --> SCH[Resource-aware<br/>Scheduler]
-        SCH --> REC[Reconciler<br/>desired vs observed state]
-        API --> DB[(SQLite<br/>state + event history)]
-        REC --> DB
+        API[API + Kubernetes adapters]
+        DB[(SQLite<br/>nodes + incidents)]
     end
 
-    subgraph NET["Tailscale private network"]
-        A1[Node Agent<br/>macOS laptop]
-        A2[Node Agent<br/>Windows laptops]
-    end
+    ENG[CloudHeal Engine<br/>detection · policy · recovery]
+    AI[AI Diagnosis + Planning<br/>foundation · advisory only]:::planned
 
-    SCH -->|execute / status| A1
-    SCH -->|execute / status| A2
-    A1 -. heartbeat .-> API
-    A2 -. heartbeat .-> API
-    A1 --> D1[(Docker)]
-    A2 --> D2[(Docker)]
-
-    LF[Leases + Fencing<br/>planned]:::planned -.-> CP
-    GW[Stable App Gateway<br/>planned]:::planned -.-> NET
-    AI[AI Diagnosis + Planning<br/>planned · behind safety gate]:::planned -.-> CP
+    AG --> API
+    K3S <--> API
+    API --> DB
+    API <--> ENG
+    AI -.-> CP
 
     classDef planned fill:#161b22,stroke:#8b949e,stroke-dasharray: 5 5,color:#8b949e
     style CP fill:#0d1117,stroke:#1f6feb,color:#fff
-    style NET fill:#0d1117,stroke:#238636,color:#fff
+    style NODES fill:#0d1117,stroke:#238636,color:#fff
 ```
 
-### Target recovery flow
+### Recovery flow
 
 ```mermaid
 flowchart LR
-    F([Failure detected]) --> C[Classify<br/>container · node · uncertain]
-    C --> S{Desired state RUNNING<br/>and recovery safe?}
-    S -->|no| B[Block action<br/>+ record event]
-    S -->|yes| P[Select eligible node<br/>capacity-aware]
-    P --> G[Allocate higher<br/>placement generation]
-    G --> E[Execute replacement<br/>via Node Agent]
-    E --> V{Container + app<br/>healthy?}
+    F([Deployment degraded]) --> I[Record incident<br/>with evidence]
+    I --> S{Safety policy<br/>passed?}
+    S -->|no| B[Block action<br/>+ give reason]
+    S -->|yes| E[Restart Deployment<br/>via Kubernetes API]
+    E --> V{Verified<br/>healthy?}
     V -->|yes| OK([Recovered ✅])
-    V -->|no| R[Bounded retry<br/>or escalate]
-    R --> C
+    V -->|no| R[Incident is not<br/>marked resolved]
 
     style F fill:#0d1117,stroke:#f85149,color:#fff
     style OK fill:#238636,stroke:#3fb950,color:#fff
@@ -152,25 +145,25 @@ flowchart LR
 
 | Area | Status |
 | :--- | :--- |
-| Node registration, heartbeats, system & Docker runtime reporting | ✅ Working |
-| Workload creation, resource-aware scheduling, Docker execution via Node Agents | ✅ Working |
-| Reconciler loop with stopped / missing-container recovery (verified against real Docker) | ✅ Working |
-| SQLite persistence and execution-event history | 🔄 Partially implemented, verification ongoing |
-| Automated tests | ✅ 23 control-plane tests passing (last recorded run) |
-| Second real laptop (Windows) as a compute node over Tailscale | 🔄 In progress |
-| Node health state machine: `HEALTHY → SUSPECT → UNAVAILABLE` | 🗺️ Planned |
-| Leases, placement generations, agent-enforced fencing, cross-node failover | 🗺️ Planned |
-| Bounded retries, crash-loop detection, recovery concurrency limits | 🗺️ Planned |
-| Stable application URL (gateway) and repeatable experiment runner | 🗺️ Planned |
-| AI-assisted diagnosis and constrained recovery planning | 🗺️ Planned |
+| Node registration, heartbeats and host telemetry via Node Agents | ✅ Working |
+| K3s integration: cluster discovery and Deployment + Service lifecycle | ✅ Working (live tested) |
+| Windows laptop (WSL2) joined as a K3s worker over Tailscale | ✅ Done |
+| Kubernetes-native worker failover with the app still serving HTTP 200 | ✅ Demonstrated |
+| Deterministic detection, safety policy and recovery engine (`cloudheal-engine`) | ✅ Implemented and unit tested |
+| Automated tests (control plane, node agent, engine, AI) | ✅ 287 passing |
+| Coordinated three-device validation | ✅ Done |
+| CloudHeal incident detection and persistence on a live failure | ✅ Done |
+| CloudHeal-driven recovery on the live cluster (automatic recovery off by default) | ✅ Done |
+| Least-privilege Kubernetes access (RBAC) | 🗺️ Planned |
+| AI-assisted diagnosis and recovery planning (`cloudheal-ai`) | 🔄 Foundation added |
 
 ### Design principles
 
-- **Deterministic first, AI second.** Safety and recovery logic is rule-based. The AI layer may only *recommend*, and every recommendation must pass a deterministic safety gate.
+- **Kubernetes orchestrates, CloudHeal verifies.** It does not rebuild the scheduler or replica management.
+- **Deterministic first, AI second.** The AI layer may only *recommend*, and every recommendation must pass a deterministic safety gate.
 - **Infrastructure never depends on the model.** If the LLM API is down, the platform keeps running.
-- **Scheduling ≠ execution ≠ health.** A placement decision, a started container, and a healthy application are treated as three separate stages.
-- **A timeout is not a failure.** An unreachable node does not prove its containers have stopped, so the design handles uncertain outcomes explicitly.
-- **Measure, don't assume.** Recovery is evaluated through repeated failure experiments (detection time, recovery time, duplicate execution, retries).
+- **Automatic recovery is off by default.** Actions run only when explicitly allowed.
+- **A successful API call is not a recovery.** An incident resolves only after the workload is verified healthy.
 
 <br/>
 
